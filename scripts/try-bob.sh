@@ -50,7 +50,7 @@ fi
 checkout upstream "$upstream_url" "$upstream_commit" /rattle/library /rattle/compiler/limits /rattle/compiler/base \
   /rattle/compiler/encoding /rattle/compiler/mir /rattle/compiler/backend/abi/layout /rattle/compiler/cli/header \
   /rattle/compiler/lemmas /rattle/third_party
-checkout bob "$bob_url" "$bob_commit" /src /kernel /dist /bench/tasks
+checkout bob "$bob_url" "$bob_commit" /src /kernel /dist /bench/tasks /bench/cases /examples
 
 export TREE=upstream/rattle STAGE=stage RATTLE=release/bin/rattle
 "$here/scripts/stage.sh" release stage > /dev/null
@@ -92,6 +92,8 @@ echo "$bob_sha256  $native" | sha256sum --check --status ||
 chmod +x "$native"
 
 failed=0
+cases=0
+agreed=0
 given=()
 module=$work/bob.wasm
 
@@ -108,7 +110,7 @@ listing() {
 run_case() {
   local name=$1 input=$2
   shift 2
-  local folder=$work/runs/$name options=() file here_status there_status started here_time there_time verdict=same
+  local folder=$work/runs/$name options=() file here_status there_status started here_time there_time verdict=same inner
   input=$(realpath "$input")
   rm -rf "$folder"
   mkdir -p "$folder/native"
@@ -131,7 +133,10 @@ run_case() {
   cmp -s <(plain < "$folder/native.out") <(plain < "$folder/wasm.out") || verdict=differs
   cmp -s <(plain < "$folder/native.err") <(plain < "$folder/wasm.err") || verdict=differs
   cmp -s "$folder/native.list" "$folder/wasm.list" || verdict=differs
-  echo "$name: $verdict; native status $here_status in $here_time ms, wasm status $there_status in $there_time ms"
+  inner=$(grep -ohE '"elapsed_ms":[0-9.]+|trace=[0-9.]+ms' "$folder/native.out" "$folder/wasm.out" | tr '\n' ' ' || true)
+  echo "$name: $verdict; native status $here_status in $here_time ms, wasm status $there_status in $there_time ms; $inner"
+  cases=$((cases + 1))
+  [ "$verdict" != same ] || agreed=$((agreed + 1))
   if [ "$verdict" != same ] || [ "${SHOW:-}" ]; then
     [ "$verdict" = same ] || failed=1
     echo "--- native stdout"; head -c 3000 "$folder/native.out"
@@ -179,4 +184,73 @@ done
 given=()
 echo "::endgroup::"
 
+echo "::group::bob's bench/cases"
+for script in bob/bench/cases/*.pipe; do
+  name=$(basename "$script" .pipe)
+  given=("$script")
+  run_case "case.$name" /dev/null eval --json --out "$name.glb" "$name.pipe"
+done
+given=()
+echo "::endgroup::"
+
+echo "::group::bob's examples, every part to a file"
+for script in bob/examples/*.pipe; do
+  name=$(basename "$script" .pipe)
+  given=("$script")
+  run_case "example.$name" /dev/null eval --json --scene --out "$name.glb" --out "$name.stl" --out "$name.obj" "$name.pipe"
+done
+given=()
+echo "::endgroup::"
+
+echo "::group::small pictures"
+printf 'b = box(1, 1, 1)\nrender(size=(64, 36), spp=4)\n' > scripts.d/picture.pipe
+printf 'b = box(1, 1, 1)\nrender(size=(64, 36), spp=4, threads=1)\n' > scripts.d/one.pipe
+printf 'b = box(1, 1, 1)\nrender(size=(64, 36), spp=4, threads=3)\n' > scripts.d/three.pipe
+printf 'b = box(1, 1, 1)\nrender(size=(64, 36), spp=4, transparent=true)\n' > scripts.d/clear.pipe
+printf 'b = box(1, 1, 1) | rot(0, 0, 90 * t)\nrender(size=(64, 36), spp=4, frames=3, fps=10)\n' > scripts.d/turning.pipe
+for module in "$work/bob.plain.wasm" "$work/bob.wasm"; do
+  echo "module $(basename "$module")"
+  given=(scripts.d/one.pipe)
+  SHOW=yes run_case picture.one /dev/null render --out one.png one.pipe
+  given=(scripts.d/three.pipe)
+  SHOW=yes run_case picture.three /dev/null render --out three.png three.pipe
+  given=(scripts.d/picture.pipe)
+  SHOW=yes run_case picture.every /dev/null eval --json --render picture.png --out picture.glb picture.pipe
+  given=(scripts.d/clear.pipe)
+  run_case picture.clear /dev/null render --out clear.png clear.pipe
+  given=(scripts.d/turning.pipe)
+  run_case picture.frames /dev/null render --out turning.png turning.pipe
+  run_case picture.gif /dev/null render --out turning.gif --out turning.y4m turning.pipe
+  given=()
+done
+if [ -f runs/box.glb/native/box.stl ]; then
+  cp runs/box.glb/native/box.stl runs/box.glb/native/box.obj scripts.d/
+  given=(scripts.d/box.stl scripts.d/box.obj)
+  SHOW=yes run_case inspect.stl /dev/null inspect box.stl
+  run_case inspect.obj /dev/null inspect box.obj
+  given=()
+fi
+echo "::endgroup::"
+
+echo "::group::bob's examples, drawn small"
+for script in bob/examples/*.pipe; do
+  name=$(basename "$script" .pipe)
+  given=("$script")
+  run_case "drawn.$name" /dev/null render --out "$name.png" --size 160x90 --spp 8 --frames 1 "$name.pipe"
+done
+given=()
+echo "::endgroup::"
+
+echo "::group::time of a larger picture"
+cp bob/examples/studio_product.pipe scripts.d/product.pipe
+{ cat bob/examples/studio_product.pipe; echo 'render(threads=1)'; } > scripts.d/product1.pipe
+given=(scripts.d/product1.pipe)
+SHOW=yes run_case time.one /dev/null render --out product1.png --size 320x240 --spp 16 product1.pipe
+given=(scripts.d/product.pipe)
+SHOW=yes run_case time.every /dev/null render --out product.png --size 320x240 --spp 16 product.pipe
+SHOW=yes run_case time.larger /dev/null render --out product.png --size 640x480 --spp 32 product.pipe
+given=()
+echo "::endgroup::"
+
+echo "cases: $cases, the same as the native binary: $agreed"
 exit $failed
