@@ -47,6 +47,46 @@ export function fused(a, b, c, precision, lowest, highest) {
   return exact < 0n ? -result : result;
 }
 
+const SPLITTER = 134217729;
+const LEAST_QUICK = 2 ** -400;
+const MOST_QUICK = 2 ** 400;
+
+export function fusedDouble(a, b, c) {
+  const first = Math.abs(a);
+  const second = Math.abs(b);
+  const third = Math.abs(c);
+  if (!(first > LEAST_QUICK && first < MOST_QUICK && second > LEAST_QUICK && second < MOST_QUICK
+    && third < MOST_QUICK && (third > LEAST_QUICK || c === 0))) return fused(a, b, c, 53, -1074, 1023);
+  const product = a * b;
+  let wide = SPLITTER * a;
+  const aHigh = wide - (wide - a);
+  const aLow = a - aHigh;
+  wide = SPLITTER * b;
+  const bHigh = wide - (wide - b);
+  const bLow = b - bHigh;
+  const productRest = ((aHigh * bHigh - product) + aHigh * bLow + aLow * bHigh) + aLow * bLow;
+  const sum = product + c;
+  let part = sum - product;
+  const sumRest = (product - (sum - part)) + (c - part);
+  let odd = sumRest + productRest;
+  part = odd - sumRest;
+  const lost = (sumRest - (odd - part)) + (productRest - part);
+  if (lost !== 0) {
+    scratch.setFloat64(0, odd);
+    const low = scratch.getUint32(4);
+    if ((low & 1) === 0) {
+      if ((lost > 0) === (odd > 0)) {
+        scratch.setUint32(4, low + 1);
+      } else {
+        if (low === 0) scratch.setUint32(0, scratch.getUint32(0) - 1);
+        scratch.setUint32(4, low - 1);
+      }
+      odd = scratch.getFloat64(0);
+    }
+  }
+  return sum + odd;
+}
+
 export class ExitStatus extends Error {
   constructor(status) {
     super(`exit ${status}`);
@@ -288,7 +328,7 @@ export function createHost(io, options = {}) {
       return a % b;
     },
     fused(a, b, c) {
-      return fused(a, b, c, 53, -1074, 1023);
+      return fusedDouble(a, b, c);
     },
     fused_single(a, b, c) {
       return fused(a, b, c, 24, -149, 127);

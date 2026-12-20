@@ -96,6 +96,11 @@ cases=0
 agreed=0
 given=()
 module=$work/bob.wasm
+host=$here/host
+
+want() {
+  [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" $1 "* ]]
+}
 
 plain() {
   sed -E 's/[0-9]+(\.[0-9]+)?ms/Nms/g; s/"elapsed_ms":[0-9.e+-]+/"elapsed_ms":N/g'
@@ -125,7 +130,7 @@ run_case() {
   listing "$folder/native" > "$folder/native.list"
   started=$(date +%s%N)
   there_status=0
-  timeout 900 node "$here/host/node.mjs" --files "$folder/wasm.list" "${options[@]}" "$module" "$@" \
+  timeout 900 node "$host/node.mjs" --files "$folder/wasm.list" "${options[@]}" "$module" "$@" \
     < "$input" > "$folder/wasm.out" 2> "$folder/wasm.err" || there_status=$?
   there_time=$(millis "$started")
   touch "$folder/wasm.list"
@@ -148,6 +153,7 @@ run_case() {
   fi
 }
 
+if want basics; then
 echo "::group::commands without a script"
 for module in "$work/bob.plain.wasm" "$work/bob.wasm"; do
   echo "module $(basename "$module")"
@@ -173,8 +179,15 @@ for module in "$work/bob.plain.wasm" "$work/bob.wasm"; do
   run_case missing /dev/null eval --json absent.pipe
   given=()
 done
+cp runs/box.glb/native/box.stl runs/box.glb/native/box.obj scripts.d/
+given=(scripts.d/box.stl scripts.d/box.obj)
+SHOW=yes run_case inspect.stl /dev/null inspect box.stl
+run_case inspect.obj /dev/null inspect box.obj
+given=()
 echo "::endgroup::"
+fi
 
+if want tasks; then
 echo "::group::bob's bench/tasks"
 for script in bob/bench/tasks/*.pipe; do
   name=$(basename "$script" .pipe)
@@ -183,7 +196,9 @@ for script in bob/bench/tasks/*.pipe; do
 done
 given=()
 echo "::endgroup::"
+fi
 
+if want cases; then
 echo "::group::bob's bench/cases"
 for script in bob/bench/cases/*.pipe; do
   name=$(basename "$script" .pipe)
@@ -192,7 +207,9 @@ for script in bob/bench/cases/*.pipe; do
 done
 given=()
 echo "::endgroup::"
+fi
 
+if want examples; then
 echo "::group::bob's examples, every part to a file"
 for script in bob/examples/*.pipe; do
   name=$(basename "$script" .pipe)
@@ -201,7 +218,10 @@ for script in bob/examples/*.pipe; do
 done
 given=()
 echo "::endgroup::"
+fi
 
+mkdir -p scripts.d
+if want pictures; then
 echo "::group::small pictures"
 printf 'b = box(1, 1, 1)\nrender(size=(64, 36), spp=4)\n' > scripts.d/picture.pipe
 printf 'b = box(1, 1, 1)\nrender(size=(64, 36), spp=4, threads=1)\n' > scripts.d/one.pipe
@@ -223,15 +243,10 @@ for module in "$work/bob.plain.wasm" "$work/bob.wasm"; do
   run_case picture.gif /dev/null render --out turning.gif --out turning.y4m turning.pipe
   given=()
 done
-if [ -f runs/box.glb/native/box.stl ]; then
-  cp runs/box.glb/native/box.stl runs/box.glb/native/box.obj scripts.d/
-  given=(scripts.d/box.stl scripts.d/box.obj)
-  SHOW=yes run_case inspect.stl /dev/null inspect box.stl
-  run_case inspect.obj /dev/null inspect box.obj
-  given=()
-fi
 echo "::endgroup::"
+fi
 
+if want drawn; then
 echo "::group::bob's examples, drawn small"
 for script in bob/examples/*.pipe; do
   name=$(basename "$script" .pipe)
@@ -240,17 +255,54 @@ for script in bob/examples/*.pipe; do
 done
 given=()
 echo "::endgroup::"
+fi
 
-echo "::group::time of a larger picture"
 cp bob/examples/studio_product.pipe scripts.d/product.pipe
 { cat bob/examples/studio_product.pipe; echo 'render(threads=1)'; } > scripts.d/product1.pipe
+
+if want time; then
+echo "::group::time of a larger picture"
 given=(scripts.d/product1.pipe)
 SHOW=yes run_case time.one /dev/null render --out product1.png --size 320x240 --spp 16 product1.pipe
 given=(scripts.d/product.pipe)
 SHOW=yes run_case time.every /dev/null render --out product.png --size 320x240 --spp 16 product.pipe
 SHOW=yes run_case time.larger /dev/null render --out product.png --size 640x480 --spp 32 product.pipe
+given=(bob/examples/alpine_valley.pipe)
+run_case time.terrain /dev/null eval --json alpine_valley.pipe
 given=()
 echo "::endgroup::"
+fi
+
+if want speed; then
+echo "::group::the multiply-add of the host: exact with big integers, as it is now, and not exact"
+rm -rf host.exact host.loose
+cp -r "$here/host" host.exact
+cp -r "$here/host" host.loose
+sed -i 's/return fusedDouble(a, b, c);/return fused(a, b, c, 53, -1074, 1023);/' host.exact/host.mjs
+sed -i 's/return fusedDouble(a, b, c);/return a * b + c;/' host.loose/host.mjs
+for copy in host.exact host.loose; do
+  if cmp -s "$here/host/host.mjs" $copy/host.mjs; then
+    echo "$copy is the host as it is" >&2
+    exit 1
+  fi
+done
+for host in "$work/host.exact" "$here/host" "$work/host.loose"; do
+  echo "host $host"
+  [ "$host" != "$work/host.loose" ] || before=$failed
+  given=(scripts.d/product1.pipe)
+  run_case speed.one /dev/null render --out product1.png --size 160x120 --spp 16 product1.pipe
+  given=(scripts.d/product.pipe)
+  run_case speed.every /dev/null render --out product.png --size 160x120 --spp 16 product.pipe
+  given=(bob/examples/alpine_valley.pipe)
+  run_case speed.terrain /dev/null eval --json alpine_valley.pipe
+  given=(bob/bench/tasks/pipe_tee.pipe)
+  run_case speed.task /dev/null eval --json pipe_tee.pipe
+  given=()
+done
+host=$here/host
+failed=$before
+echo "::endgroup::"
+fi
 
 echo "cases: $cases, the same as the native binary: $agreed"
 exit $failed
