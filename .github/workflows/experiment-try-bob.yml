@@ -22,5 +22,5 @@ jobs:
           node-version: 22
       - name: Compile bob with the released Rattle toolchain and rattle-wasm, and compare with its native binary
         env:
-          ONLY: speed
+          ONLY: profile
         run: scripts/try-bob.sh "$RUNNER_TEMP/work"

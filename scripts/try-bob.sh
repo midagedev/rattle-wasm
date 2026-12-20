@@ -304,5 +304,72 @@ failed=$before
 echo "::endgroup::"
 fi
 
+if want profile; then
+echo "::group::where the time of a picture goes"
+cat > top.mjs <<'JS'
+import { readFileSync, readdirSync } from 'node:fs';
+
+const folder = process.argv[2];
+for (const name of readdirSync(folder).sort()) {
+  const profile = JSON.parse(readFileSync(`${folder}/${name}`));
+  const frames = new Map(profile.nodes.map((node) => [node.id, node.callFrame]));
+  const time = new Map();
+  let total = 0;
+  profile.samples.forEach((id, index) => {
+    const frame = frames.get(id);
+    const key = frame.functionName || '(anonymous)';
+    time.set(key, (time.get(key) ?? 0) + profile.timeDeltas[index]);
+    total += profile.timeDeltas[index];
+  });
+  const top = [...time.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40);
+  console.log(`${name}: ${(total / 1000).toFixed(0)} ms in ${time.size} functions`);
+  for (const [key, micros] of top) console.log(`  ${(100 * micros / total).toFixed(1)}%  ${key.slice(0, 150)}`);
+}
+JS
+for module in "$work/bob.plain.wasm" "$work/bob.wasm"; do
+  echo "module $(basename "$module")"
+  rm -rf profile
+  mkdir -p profile
+  node --cpu-prof --cpu-prof-dir="$work/profile" "$here/host/node.mjs" --file product1.pipe=scripts.d/product1.pipe \
+    "$module" render --out product1.png --size 160x120 --spp 16 product1.pipe || true
+  ls -l profile
+  node top.mjs profile || true
+done
+module=$work/bob.wasm
+echo "::endgroup::"
+
+echo "::group::how many times the host is asked for a multiply-add"
+rm -rf host.count
+cp -r "$here/host" host.count
+sed -i 's/return fusedDouble(a, b, c);/tick(); return fusedDouble(a, b, c);/' host.count/host.mjs
+cat >> host.count/host.mjs <<'JS'
+let ticks = 0;
+function tick() {
+  ticks += 1;
+  if (ticks % 5000000 === 0) process.stderr.write(`multiply-adds asked of the host by one thread: ${ticks}\n`);
+}
+JS
+node host.count/node.mjs --file product1.pipe=scripts.d/product1.pipe \
+  "$module" render --out product1.png --size 160x120 --spp 16 product1.pipe 2>&1 | tail -n 4 || true
+node host.count/node.mjs --file alpine_valley.pipe=bob/examples/alpine_valley.pipe \
+  "$module" eval --scene --out a.glb --out a.stl --out a.obj alpine_valley.pipe 2>&1 | tail -n 3 || true
+echo "::endgroup::"
+
+echo "::group::wider inlining in wasm-opt"
+started=$(date +%s%N)
+PATH=$PWD/binaryen/bin:$PATH "$here/scripts/optimize.sh" bob.plain.wasm bob.wide.wasm -O4 \
+  --always-inline-max-function-size=200 --flexible-inline-max-function-size=200 --inline-functions-with-loops
+echo "wasm-opt: $(millis "$started") ms"
+wc -c bob.wasm bob.wide.wasm
+given=(scripts.d/product1.pipe)
+for module in "$work/bob.wasm" "$work/bob.wide.wasm"; do
+  echo "module $(basename "$module")"
+  run_case wide.one /dev/null render --out product1.png --size 160x120 --spp 16 product1.pipe
+done
+given=()
+module=$work/bob.wasm
+echo "::endgroup::"
+fi
+
 echo "cases: $cases, the same as the native binary: $agreed"
 exit $failed
