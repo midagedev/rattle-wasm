@@ -1,0 +1,24 @@
+name: experiment-try-bob
+
+on:
+  push:
+    branches: [try-bob]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experiment-try-bob
+  cancel-in-progress: true
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Compile bob with the released Rattle toolchain and rattle-wasm, and compare with its native binary
+        run: scripts/try-bob.sh "$RUNNER_TEMP/work"
