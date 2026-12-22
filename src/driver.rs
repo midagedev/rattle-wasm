@@ -6,6 +6,7 @@ use crate::compiler::{
 use crate::image::Image;
 use crate::parts::{Leaf, Passing, leaf_type};
 use crate::rvalue::ConstantSource;
+use crate::statement::Written;
 use crate::wasm::code::{Code, ValType, op};
 use crate::wasm::module::{FuncType, Module};
 use base::ItemId;
@@ -64,6 +65,7 @@ impl<'p> Compiler<'p> {
         self.tls_align = 16;
         self.cells = 0;
         self.messages = HashMap::new();
+        self.constants = HashMap::new();
         self.unsupported = Vec::new();
         self.census = HashMap::new();
         self.changed = false;
@@ -505,7 +507,7 @@ impl<'p> Compiler<'p> {
             None => {}
         }
 
-        let mut written: Vec<u32> = Vec::new();
+        let mut written = Written::new();
         let is_plain = match function.entry {
             Entry::Start => self.written(&function.body, &mut written),
             Entry::Resume(_, _, _) => false,
@@ -526,8 +528,8 @@ impl<'p> Compiler<'p> {
                     None => {
                         let mut is_kept = is_plain;
                         let mut at = 0;
-                        while at < written.len() {
-                            if written[at] as usize == position {
+                        while at < written.targets.len() {
+                            if written.targets[at] as usize == position {
                                 is_kept = false;
                             }
                             at += 1;
@@ -557,6 +559,9 @@ impl<'p> Compiler<'p> {
         for variable in function.variables.clone() {
             let concrete = self.resolve(variable)?;
             self.add_local(concrete)?;
+        }
+        if is_plain {
+            self.fix_constants(kinds.len(), &written);
         }
         Ok(std::mem::replace(&mut self.f.code, Code::new()))
     }

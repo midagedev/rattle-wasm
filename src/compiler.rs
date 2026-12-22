@@ -158,6 +158,7 @@ pub struct Func {
     pub name: String,
     pub env: Option<Environment>,
     pub locals: Vec<Slot>,
+    pub fixed: Vec<u32>,
     pub code: Code,
     pub wasm_params: u32,
     pub wasm_locals: Vec<ValType>,
@@ -187,6 +188,7 @@ impl Func {
             name: String::new(),
             env: None,
             locals: Vec::new(),
+            fixed: Vec::new(),
             code: Code::new(),
             wasm_params: 0,
             wasm_locals: Vec::new(),
@@ -240,6 +242,7 @@ pub struct Compiler<'p> {
     pub tls_align: u32,
     pub cells: u32,
     pub messages: HashMap<String, (u32, u32)>,
+    pub constants: HashMap<Vec<u8>, u32>,
     pub cells_done: Vec<bool>,
     pub runtime: Runtime,
     pub unsupported: Vec<Unsupported>,
@@ -278,6 +281,7 @@ impl<'p> Compiler<'p> {
             tls_align: 16,
             cells: 0,
             messages: HashMap::new(),
+            constants: HashMap::new(),
             cells_done: Vec::new(),
             runtime: Runtime {
                 map_pages: 0,
@@ -377,6 +381,14 @@ impl<'p> Compiler<'p> {
             Ok(self.f.locals[local as usize])
         } else {
             no("a local is out of range")
+        }
+    }
+
+    pub fn fixed(&self, local: u32) -> u32 {
+        if (local as usize) < self.f.fixed.len() {
+            self.f.fixed[local as usize]
+        } else {
+            0
         }
     }
 

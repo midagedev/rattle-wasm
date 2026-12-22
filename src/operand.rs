@@ -95,6 +95,10 @@ impl<'p> Compiler<'p> {
                 let slot = self.slot(local)?;
                 match slot.class {
                     Class::Memory => {
+                        let fixed = self.fixed(local);
+                        if fixed != 0 {
+                            return Ok(Addr::Fixed(fixed));
+                        }
                         if slot.borrowed {
                             return Ok(Addr::Local(slot.index, 0));
                         }

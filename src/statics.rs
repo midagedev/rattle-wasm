@@ -1,8 +1,9 @@
 use crate::classes::Class;
 use crate::compiler::{Compiler, Lower, no};
+use crate::statement::Written;
 use base::ItemId;
 use layout::{Concrete, Environment, View};
-use mir::{Constant, Generics};
+use mir::{Constant, Generics, Operand};
 
 impl<'p> Compiler<'p> {
     pub fn static_address(&mut self, id: ItemId) -> Lower<u32> {
@@ -32,7 +33,120 @@ impl<'p> Compiler<'p> {
         let info = self.info(ty)?;
         let address = self.image.alloc(info.size, info.align);
         self.statics.insert(id, address);
-        self.write_constant(address, &found.initial, &env)?;
+        match self.write_constant(address, &found.initial, &env) {
+            Ok(()) => Ok(address),
+            Err(reason) => {
+                self.forget_statics(address);
+                Err(reason)
+            }
+        }
+    }
+
+    fn forget_statics(&mut self, first: u32) {
+        let mut forgotten: Vec<ItemId> = Vec::new();
+        for id in self.statics.keys() {
+            match self.statics.get(id) {
+                Some(address) => {
+                    if *address >= first {
+                        forgotten.push(*id);
+                    }
+                }
+                None => {}
+            }
+        }
+        for id in forgotten.iter() {
+            self.statics.remove(id);
+        }
+    }
+
+    pub fn fix_constants(&mut self, parameters: usize, written: &Written) {
+        let count = self.f.locals.len();
+        let mut fixed: Vec<u32> = Vec::new();
+        let mut writes: Vec<u32> = Vec::new();
+        let mut pointers: Vec<Option<ItemId>> = Vec::new();
+        while fixed.len() < count {
+            fixed.push(0);
+            writes.push(0);
+            pointers.push(None);
+        }
+        for target in written.targets.iter() {
+            let local = *target as usize;
+            if local < count {
+                writes[local] += 1;
+            }
+        }
+        for found in written.pointers.iter() {
+            let local = found.0 as usize;
+            if local >= parameters && local < count && writes[local] == 1 {
+                pointers[local] = Some(found.1);
+            }
+        }
+        for built in written.built.iter() {
+            let local = built.0 as usize;
+            if local < parameters || local >= count || writes[local] != 1 {
+                continue;
+            }
+            let slot = self.f.locals[local];
+            if slot.class != Class::Memory || slot.parts != 0 {
+                continue;
+            }
+            match self.built_constant(slot.ty, built.1, &built.2, &pointers) {
+                Ok(address) => fixed[local] = address,
+                Err(_) => {}
+            }
+        }
+        self.f.fixed = fixed;
+    }
+
+    fn built_constant(
+        &mut self,
+        ty: Concrete,
+        variant: u32,
+        sources: &Vec<Operand>,
+        pointers: &Vec<Option<ItemId>>,
+    ) -> Lower<u32> {
+        let mut fields: Vec<(u32, u64, u128)> = Vec::new();
+        for source in sources.iter() {
+            let (offset, field) = self.field(ty, variant, fields.len() as u64)?;
+            let info = self.info(field)?;
+            let bits = match *source {
+                Operand::Constant(_, bits) => bits as u128,
+                Operand::WideConstant(_, bits) => bits,
+                Operand::Copy(local) => {
+                    let position = local as usize;
+                    let pointer = if position < pointers.len() { pointers[position] } else { None };
+                    match pointer {
+                        Some(id) => self.static_address(id)? as u128,
+                        None => return no("a field is not a constant"),
+                    }
+                }
+            };
+            if bits != 0 && info.class == Class::Memory && !self.is_wide_type(field) {
+                return no("an aggregate constant has bits");
+            }
+            fields.push((offset as u32, info.size, bits));
+        }
+        let info = self.info(ty)?;
+        let mark = self.image.bytes.len();
+        let address = self.image.alloc(info.size, info.align);
+        for field in fields.iter() {
+            self.image.write_number(address + field.0, field.1, field.2);
+        }
+        self.write_constant_tag(address, ty, variant)?;
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut at = (address - self.image.base) as usize;
+        while at < self.image.bytes.len() {
+            bytes.push(self.image.bytes[at]);
+            at += 1;
+        }
+        match self.constants.get(&bytes) {
+            Some(known) => {
+                self.image.bytes.truncate(mark);
+                return Ok(*known);
+            }
+            None => {}
+        }
+        self.constants.insert(bytes, address);
         Ok(address)
     }
 

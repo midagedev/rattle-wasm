@@ -178,8 +178,9 @@ rendering, hashing, formatting and allocation, and no file or clock takes part i
 ## Optimized modules and speed
 
 The generator does little optimization: small structs live in locals, a copy of at most 32 bytes is loads
-and stores, every other aggregate goes through the frame in linear memory, nothing is inlined, and each
-generic function is copied as written. `scripts/optimize.sh IN.wasm OUT.wasm [LEVEL] [WASM_OPT_OPTION]...`
+and stores, a value built from constants alone is in the image, every other aggregate goes through the
+frame in linear memory, nothing is inlined, and each generic function is copied as written.
+`scripts/optimize.sh IN.wasm OUT.wasm [LEVEL] [WASM_OPT_OPTION]...`
 runs Binaryen's `wasm-opt` (default `-O2`) with the features the modules use (bulk memory, threads,
 saturating float-to-integer, sign extension, multi-value). The page's module is made with
 `-O3 --always-inline-max-function-size=60` (`scripts/pins.sh`).

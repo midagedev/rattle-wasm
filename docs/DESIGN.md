@@ -135,12 +135,24 @@ first parameter, the address of the caller's target local, and only by the retur
 of class `Zero` are left out. Returns branch to the end of the function, where the stack pointer is
 restored.
 
+**Constants.** A value that is built from constants alone is not built when the program runs: it is in the
+image, and is read and passed by its address there. This is what happens to the `Location` that a
+`#[track_caller]` function receives, which has the address of a static and a number, unless the caller
+passes on its own. The generator decides before it compiles a function. A local is such a constant if it
+is a variable of the function and not a parameter, lives in the frame, and is assigned by one statement in
+the whole body, a `Construct` whose operands are constants or variables that are assigned once too, by a
+`StaticPointer`. Nothing can write to the one in the image: MIR locals have no address, and a callee that
+assigns to a parameter copies it first. Equal constants share a place. Coroutines, functions with
+vector statements and the variables of a `WithWitness` build every value in the frame.
+
 **Function pointers** are indices into the module's one table, as an `i64`. Index 0 is never filled, so a
 null function pointer traps when called.
 
 **Statics** are laid out in the image at compile time with their initial values, which MIR gives as
 constants. A constant that names a function, a table or another static is resolved to its index or
-address then. Thread-locals are zeroed blocks in the image in a program with one thread.
+address then. A static that cannot be laid out is forgotten, with the statics that were laid out on its
+behalf, which may name it, so each use of it is a trap. Thread-locals are zeroed blocks in the image in a
+program with one thread.
 
 **Arguments and environment.** Upstream's `std::env` reads the loader's `inputs` static: six pointers that
 bound the argument strings, the environment strings, `argv` and `envp`. The image holds one that describes

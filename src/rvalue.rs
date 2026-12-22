@@ -48,6 +48,9 @@ impl<'p> Compiler<'p> {
 
     pub fn assign(&mut self, target: Local, rvalue: &Rvalue<'_>) -> Lower<()> {
         self.count_rvalue(rvalue);
+        if self.fixed(target) != 0 {
+            return Ok(());
+        }
         let slot = self.slot(target)?;
         match rvalue {
             Rvalue::Operand(source) => self.assign_operand(slot, target, *source),

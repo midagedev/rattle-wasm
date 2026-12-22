@@ -5,7 +5,23 @@ use crate::compiler::{
 use crate::wasm::code::{ValType, op};
 use base::ItemId;
 use layout::{Concrete, View};
-use mir::{AbortKind, Arm, Body, Declaration, Generics, List, Operand, Statement, Term, Ty};
+use mir::{AbortKind, Arm, Body, Declaration, Generics, List, Operand, Rvalue, Statement, Term, Ty};
+
+pub struct Written {
+    pub targets: Vec<u32>,
+    pub pointers: Vec<(u32, ItemId)>,
+    pub built: Vec<(u32, u32, Vec<Operand>)>,
+}
+
+impl Written {
+    pub fn new() -> Written {
+        Written {
+            targets: Vec::new(),
+            pointers: Vec::new(),
+            built: Vec::new(),
+        }
+    }
+}
 
 impl<'p> Compiler<'p> {
     pub fn body(&mut self, body: Body<'_>) {
@@ -39,17 +55,30 @@ impl<'p> Compiler<'p> {
         self.temps_release(temps_mark);
     }
 
-    pub fn written(&self, body: &Body<'_>, found: &mut Vec<u32>) -> bool {
+    pub fn written(&self, body: &Body<'_>, found: &mut Written) -> bool {
         let mut plain = true;
         for statement in body.clone() {
             match statement {
-                Statement::Assign(target, _) => found.push(target),
-                Statement::Bulk(target, _, _) => found.push(target),
-                Statement::Call(target, _, _) => found.push(target),
-                Statement::ReadConstant(target, _, _, _) => found.push(target),
+                Statement::Assign(target, rvalue) => {
+                    found.targets.push(target);
+                    match rvalue {
+                        Rvalue::StaticPointer(id) => found.pointers.push((target, id)),
+                        Rvalue::Construct(_, variant, sources) => {
+                            let mut fields: Vec<Operand> = Vec::new();
+                            for source in sources {
+                                fields.push(source);
+                            }
+                            found.built.push((target, variant, fields));
+                        }
+                        _ => {}
+                    }
+                }
+                Statement::Bulk(target, _, _) => found.targets.push(target),
+                Statement::Call(target, _, _) => found.targets.push(target),
+                Statement::ReadConstant(target, _, _, _) => found.targets.push(target),
                 Statement::Vector(_, _) => plain = false,
                 Statement::WithStorage(target, _, inner) => {
-                    found.push(target);
+                    found.targets.push(target);
                     plain = self.written(&inner, found) && plain;
                 }
                 Statement::WithWitness(_, _, _, _, inner) => {
