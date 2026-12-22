@@ -62,6 +62,7 @@ pub struct Outcome {
 pub struct Case {
     pub program: Program,
     pub root: ItemId,
+    pub most_pages: Option<u32>,
     name: String,
 }
 
@@ -70,6 +71,7 @@ impl Case {
         Case {
             program: Program::new(CompilationConfig::new(128)),
             root: ItemId::root("test"),
+            most_pages: None,
             name: String::from(name),
         }
     }
@@ -165,7 +167,11 @@ impl Case {
 
         let input_path = directory.join(format!("{}.in", self.name));
         std::fs::write(&input_path, input).unwrap();
-        let ran = Command::new("node")
+        let mut node = Command::new("node");
+        if let Some(pages) = self.most_pages {
+            node.arg(format!("--wasm-max-mem-pages={pages}"));
+        }
+        let ran = node
             .arg(root.join("host").join("node.mjs"))
             .arg(&path)
             .args(arguments)

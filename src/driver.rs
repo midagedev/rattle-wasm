@@ -143,7 +143,7 @@ impl<'p> Compiler<'p> {
                 .image
                 .alloc((CELL_FIRST_REGION + 4 * REGION_SLOTS) as u64, 4);
         }
-        self.free_list = self.image.alloc(4, 4);
+        self.free_list = self.image.alloc(8, 4);
         self.declare_runtime();
 
         self.record_bytes = 8;

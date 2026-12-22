@@ -96,7 +96,7 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 | `dyn`: `IsSame` and `WithWitness` | written | yes | yes |
 | `dyn`: sizes and alignments read from a table | written | yes | yes |
 | `dyn`: constants and parts read from a table (`ReadConstant`) | written | yes, but not through a forwarded constant or a constant parameter | yes |
-| Page mapping on `memory.grow` (a block is reused only if it is the last one mapped) | written | yes | yes |
+| Page mapping on `memory.grow`, with a list of free blocks | written | yes | yes |
 | `Abort` as the `rattle.abort` import, stack overflow as an abort | written | yes | yes |
 | System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | `write`, `read`, `clock_gettime`, `nanosleep`, `exit_group` |
 | Atomics: plain loads and stores in a program that never spawns, atomic instructions in one that does | written | yes | yes |
