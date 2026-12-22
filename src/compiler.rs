@@ -239,6 +239,7 @@ pub struct Compiler<'p> {
     pub tls_bytes: u32,
     pub tls_align: u32,
     pub cells: u32,
+    pub free_list: u32,
     pub messages: HashMap<String, (u32, u32)>,
     pub cells_done: Vec<bool>,
     pub runtime: Runtime,
@@ -277,6 +278,7 @@ impl<'p> Compiler<'p> {
             tls_bytes: 0,
             tls_align: 16,
             cells: 0,
+            free_list: 0,
             messages: HashMap::new(),
             cells_done: Vec::new(),
             runtime: Runtime {

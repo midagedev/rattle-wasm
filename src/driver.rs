@@ -63,6 +63,7 @@ impl<'p> Compiler<'p> {
         self.tls_bytes = 0;
         self.tls_align = 16;
         self.cells = 0;
+        self.free_list = 0;
         self.messages = HashMap::new();
         self.unsupported = Vec::new();
         self.census = HashMap::new();
@@ -142,6 +143,7 @@ impl<'p> Compiler<'p> {
                 .image
                 .alloc((CELL_FIRST_REGION + 4 * REGION_SLOTS) as u64, 4);
         }
+        self.free_list = self.image.alloc(4, 4);
         self.declare_runtime();
 
         self.record_bytes = 8;

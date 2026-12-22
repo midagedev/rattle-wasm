@@ -5,7 +5,10 @@ use crate::compiler::{
 use crate::wasm::code::{Code, ValType, op};
 use crate::wasm::module::FuncType;
 
-const BLOCK_MASK: i32 = 0x1f_ffff;
+const BLOCK_MASK: i64 = 0x1f_ffff;
+const PAGE_MASK: i64 = 0xfff;
+const NEXT_BLOCK: u32 = 0;
+const BLOCK_END: u32 = 4;
 const MOST_BYTES: i64 = 0x4000_0000;
 const LAST_ADDRESS: i64 = 0xffff_0000;
 const GROWTH_PAGES: i32 = 1024;
@@ -126,6 +129,12 @@ impl<'p> Compiler<'p> {
         c.global_set(GLOBAL_HEAP);
     }
 
+    fn see_growth(&self, c: &mut Code) {
+        c.i32_const(0);
+        c.memory_grow();
+        c.drop_();
+    }
+
     fn store_break(&self, c: &mut Code) {
         c.i32_const((self.cells + CELL_BREAK) as i32);
         c.global_get(GLOBAL_HEAP);
@@ -135,6 +144,7 @@ impl<'p> Compiler<'p> {
     fn define_locked(&mut self) {
         let mut c = Code::new();
         self.lock(&mut c);
+        self.see_growth(&mut c);
         self.load_break(&mut c);
         c.local_get(0);
         self.call_helper(&mut c, self.runtime.map_locked);
@@ -144,6 +154,7 @@ impl<'p> Compiler<'p> {
 
         let mut c = Code::new();
         self.lock(&mut c);
+        self.see_growth(&mut c);
         self.load_break(&mut c);
         c.local_get(0);
         c.local_get(1);
@@ -351,15 +362,31 @@ impl<'p> Compiler<'p> {
         self.module.define_function(self.runtime.init, Vec::new(), c);
     }
 
+    fn place_block(&self, c: &mut Code, start: u32, end: u32) {
+        c.op(op::I64_EXTEND_I32_U);
+        c.i64_const(BLOCK_MASK);
+        c.op(op::I64_ADD);
+        c.i64_const(!BLOCK_MASK);
+        c.op(op::I64_AND);
+        c.local_tee(start);
+        c.local_get(0);
+        c.op(op::I64_ADD);
+        c.local_set(end);
+    }
+
     fn define_map_pages(&mut self, slot: u32) {
         let mut c = Code::new();
         let start = 1;
         let end = 2;
+        let link = 3;
+        let block = 4;
+        let next = 5;
         let mut locals: Vec<ValType> = Vec::new();
-        locals.push(ValType::I32);
-        locals.push(ValType::I32);
         locals.push(ValType::I64);
-        let last = 3;
+        locals.push(ValType::I64);
+        locals.push(ValType::I32);
+        locals.push(ValType::I32);
+        locals.push(ValType::I32);
         c.local_get(0);
         c.op(op::I64_EQZ);
         c.local_get(0);
@@ -370,47 +397,94 @@ impl<'p> Compiler<'p> {
         c.i64_const(0);
         c.return_();
         c.end();
-        c.global_get(GLOBAL_HEAP);
-        c.i32_const(BLOCK_MASK);
-        c.op(op::I32_ADD);
-        c.i32_const(!BLOCK_MASK);
-        c.op(op::I32_AND);
-        c.local_set(start);
-        c.local_get(start);
-        c.op(op::I64_EXTEND_I32_U);
         c.local_get(0);
+        c.i64_const(PAGE_MASK);
         c.op(op::I64_ADD);
-        c.i64_const(0xffff);
-        c.op(op::I64_ADD);
-        c.i64_const(!0xffff);
+        c.i64_const(!PAGE_MASK);
         c.op(op::I64_AND);
-        c.local_tee(last);
+        c.local_set(0);
+        c.i32_const(self.free_list as i32);
+        c.local_set(link);
+        c.loop_();
+        c.local_get(link);
+        c.memory(op::I32_LOAD, NEXT_BLOCK);
+        c.local_tee(block);
+        c.if_();
+        c.local_get(block);
+        self.place_block(&mut c, start, end);
+        c.local_get(end);
+        c.local_get(block);
+        c.memory(op::I32_LOAD, BLOCK_END);
+        c.op(op::I64_EXTEND_I32_U);
+        c.op(op::I64_GT_U);
+        c.if_();
+        c.local_get(block);
+        c.local_set(link);
+        c.br(2);
+        c.end();
+        c.local_get(block);
+        c.memory(op::I32_LOAD, NEXT_BLOCK);
+        c.local_set(next);
+        c.local_get(end);
+        c.op(op::I32_WRAP_I64);
+        c.local_get(block);
+        c.memory(op::I32_LOAD, BLOCK_END);
+        c.op(op::I32_LT_U);
+        c.if_();
+        c.local_get(end);
+        c.op(op::I32_WRAP_I64);
+        c.local_get(next);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
+        c.local_get(end);
+        c.op(op::I32_WRAP_I64);
+        c.local_get(block);
+        c.memory(op::I32_LOAD, BLOCK_END);
+        c.memory(op::I32_STORE, BLOCK_END);
+        c.local_get(end);
+        c.op(op::I32_WRAP_I64);
+        c.local_set(next);
+        c.end();
+        c.local_get(start);
+        c.op(op::I32_WRAP_I64);
+        c.local_get(block);
+        c.op(op::I32_GT_U);
+        c.if_();
+        c.local_get(block);
+        c.local_get(start);
+        c.op(op::I32_WRAP_I64);
+        c.memory(op::I32_STORE, BLOCK_END);
+        c.local_get(block);
+        c.local_set(link);
+        c.end();
+        c.local_get(link);
+        c.local_get(next);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
+        c.local_get(start);
+        c.op(op::I32_WRAP_I64);
+        c.i32_const(0);
+        c.local_get(0);
+        c.op(op::I32_WRAP_I64);
+        c.memory_fill();
+        c.local_get(start);
+        c.return_();
+        c.end();
+        c.end();
+        c.global_get(GLOBAL_HEAP);
+        self.place_block(&mut c, start, end);
+        c.local_get(end);
         c.i64_const(LAST_ADDRESS);
         c.op(op::I64_GT_U);
-        c.local_get(start);
-        c.global_get(GLOBAL_HEAP);
-        c.op(op::I32_LT_U);
-        c.op(op::I32_OR);
         c.if_();
         c.i64_const(0);
         c.return_();
         c.end();
-        c.local_get(last);
-        c.op(op::I32_WRAP_I64);
-        c.local_set(end);
-        c.local_get(end);
-        c.i32_const(16);
-        c.op(op::I32_SHR_U);
-        c.memory_size();
-        c.op(op::I32_GT_U);
+        self.pages_missing(&mut c, end);
+        c.i32_const(0);
+        c.op(op::I32_GT_S);
         c.if_();
         c.block();
         if self.carried.threaded {
-            c.local_get(end);
-            c.i32_const(16);
-            c.op(op::I32_SHR_U);
-            c.memory_size();
-            c.op(op::I32_SUB);
+            self.pages_missing(&mut c, end);
             c.i32_const(GROWTH_PAGES);
             c.op(op::I32_LT_U);
             c.if_();
@@ -421,11 +495,7 @@ impl<'p> Compiler<'p> {
             c.br_if(1);
             c.end();
         }
-        c.local_get(end);
-        c.i32_const(16);
-        c.op(op::I32_SHR_U);
-        c.memory_size();
-        c.op(op::I32_SUB);
+        self.pages_missing(&mut c, end);
         c.memory_grow();
         c.i32_const(-1);
         c.op(op::I32_EQ);
@@ -435,11 +505,38 @@ impl<'p> Compiler<'p> {
         c.end();
         c.end();
         c.end();
+        c.local_get(start);
+        c.op(op::I32_WRAP_I64);
+        c.global_get(GLOBAL_HEAP);
+        c.op(op::I32_GT_U);
+        c.if_();
+        c.global_get(GLOBAL_HEAP);
+        c.i32_const(0);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
+        c.global_get(GLOBAL_HEAP);
+        c.local_get(start);
+        c.op(op::I32_WRAP_I64);
+        c.memory(op::I32_STORE, BLOCK_END);
+        c.local_get(link);
+        c.global_get(GLOBAL_HEAP);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
+        c.end();
         c.local_get(end);
+        c.op(op::I32_WRAP_I64);
         c.global_set(GLOBAL_HEAP);
         c.local_get(start);
-        c.op(op::I64_EXTEND_I32_U);
         self.module.define_function(slot, locals, c);
+    }
+
+    fn pages_missing(&self, c: &mut Code, end: u32) {
+        c.local_get(end);
+        c.i64_const(0xffff);
+        c.op(op::I64_ADD);
+        c.i64_const(16);
+        c.op(op::I64_SHR_U);
+        c.op(op::I32_WRAP_I64);
+        c.memory_size();
+        c.op(op::I32_SUB);
     }
 
     fn define_unmap_pages(&mut self, slot: u32) {
@@ -447,8 +544,12 @@ impl<'p> Compiler<'p> {
         let mut locals: Vec<ValType> = Vec::new();
         locals.push(ValType::I32);
         locals.push(ValType::I32);
+        locals.push(ValType::I32);
+        locals.push(ValType::I32);
         let start = 2;
         let end = 3;
+        let link = 4;
+        let next = 5;
         c.local_get(1);
         c.op(op::I64_EQZ);
         c.if_();
@@ -460,16 +561,58 @@ impl<'p> Compiler<'p> {
         c.local_get(0);
         c.local_get(1);
         c.op(op::I64_ADD);
-        c.i64_const(0xffff);
+        c.i64_const(PAGE_MASK);
         c.op(op::I64_ADD);
-        c.i64_const(!0xffff);
+        c.i64_const(!PAGE_MASK);
         c.op(op::I64_AND);
         c.op(op::I32_WRAP_I64);
         c.local_set(end);
+        c.i32_const(self.free_list as i32);
+        c.local_set(link);
+        c.loop_();
+        c.local_get(link);
+        c.memory(op::I32_LOAD, NEXT_BLOCK);
+        c.local_tee(next);
+        c.if_();
+        c.local_get(next);
+        c.memory(op::I32_LOAD, BLOCK_END);
+        c.local_get(start);
+        c.op(op::I32_LT_U);
+        c.if_();
+        c.local_get(next);
+        c.local_set(link);
+        c.br(2);
+        c.end();
+        c.local_get(next);
+        c.memory(op::I32_LOAD, BLOCK_END);
+        c.local_get(start);
+        c.op(op::I32_EQ);
+        c.if_();
+        c.local_get(next);
+        c.local_tee(start);
+        c.memory(op::I32_LOAD, NEXT_BLOCK);
+        c.local_set(next);
+        c.end();
+        c.end();
+        c.end();
+        c.local_get(next);
+        c.local_get(end);
+        c.op(op::I32_EQ);
+        c.if_();
+        c.local_get(next);
+        c.memory(op::I32_LOAD, BLOCK_END);
+        c.local_set(end);
+        c.local_get(next);
+        c.memory(op::I32_LOAD, NEXT_BLOCK);
+        c.local_set(next);
+        c.end();
         c.local_get(end);
         c.global_get(GLOBAL_HEAP);
         c.op(op::I32_EQ);
         c.if_();
+        c.local_get(link);
+        c.i32_const(0);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
         c.local_get(start);
         c.i32_const(0);
         c.local_get(end);
@@ -478,6 +621,16 @@ impl<'p> Compiler<'p> {
         c.memory_fill();
         c.local_get(start);
         c.global_set(GLOBAL_HEAP);
+        c.else_();
+        c.local_get(start);
+        c.local_get(next);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
+        c.local_get(start);
+        c.local_get(end);
+        c.memory(op::I32_STORE, BLOCK_END);
+        c.local_get(link);
+        c.local_get(start);
+        c.memory(op::I32_STORE, NEXT_BLOCK);
         c.end();
         self.module.define_function(slot, locals, c);
     }

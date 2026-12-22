@@ -151,9 +151,17 @@ takes them from its query (`name`, `arg`, `env`).
 
 **The heap.** Upstream's allocator asks for pages with `MapPages`, `UnmapPages` and `RemapPages`. These call
 helpers in the module. `map_pages` returns zeroed memory aligned to 2 MiB, which is what upstream's heap
-wants for its segments, from the end of memory, growing it as needed, and null if it cannot grow.
-`unmap_pages` gives the block back only if it is the last one mapped, and clears it. Otherwise the block
-is lost. A free list is an open task.
+wants for its segments. It takes the first free block with room for that and clears what it returns. If
+there is none, it takes memory from the end, growing it as needed, and returns null if it cannot grow.
+
+The free blocks are a list in order of address. Each holds the address of the next one and its own end in
+its first eight bytes, and the word that holds the address of the first is in the image. Sizes are rounded
+up to 4 KiB, upstream's page, since MIR may unmap any run of pages of a mapping and the rest has to stay as
+it is. What `map_pages` leaves over goes on the list: the part of a free block before the aligned
+address, the part after the end, and the gap that alignment leaves at the end of memory. `unmap_pages`
+joins a block with the free ones that touch it. If the result is the last block, it is cleared and leaves
+the list, and the next mapping at the end starts there. The module's memory itself never shrinks, since
+WebAssembly has no instruction for that. `remap_pages` maps a new block, copies, and unmaps the old one.
 
 **Threads.** A program whose compiled code reaches `Spawn` gets a second shape of module, and the
 generator decides which by compiling again once it has met one. A program that never spawns is compiled
@@ -176,8 +184,9 @@ as before, with its own memory, and nothing in this paragraph applies to it.
 - Atomic loads, stores, swaps, compare-exchanges and updates are the atomic instructions of the threads
   proposal. `Min`, `Max` and `Nand` have no instruction and are a loop around a compare-exchange. `Wait`
   is `memory.atomic.wait32` and `Wake` is `memory.atomic.notify`.
-- The page helpers take a lock, since the end of mapped memory is shared by all threads. The lock and
-  that end are two words in the image.
+- The page helpers take a lock, since the free blocks and the end of mapped memory are shared by all
+  threads. The lock, that end and the start of the list are three words in the image. Under the lock they
+  first grow the memory by 0 pages, so that the thread sees what others have added (below).
 - An abort, a trap or `exit_group` in any thread ends the program, and so does the return of `main`,
   whatever the other threads are doing.
 
@@ -208,6 +217,12 @@ can trap: 19 of 10,000 runs of the test program here did when the memory started
 therefore start with a large memory, 1 GiB under Node and 256 MiB in a page (reserved, not used), and the
 helper grows by at least 64 MiB at a time, so that a program meets this only if it outgrows the first
 size while several threads run.
+
+A free block may be in pages that another thread added, and `map_pages` and `unmap_pages` read, write and
+clear it. In a test of Node 24 on aarch64, where one thread added a page and another used it at once, 41 of
+32,000 `memory.fill` instructions trapped after a `memory.size`, 50 with nothing before them, and none
+after a `memory.grow` of 0 pages. That is why the helpers begin with one. It covers the thread that maps
+or unmaps, not another that is handed the address.
 
 ## 5. Control flow
 
